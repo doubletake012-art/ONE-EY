@@ -60,9 +60,10 @@ button:disabled{opacity:.5;cursor:default}
 <script>
 const $ = id => document.getElementById(id);
 const nameEl = $("name"), filesEl = $("files"), goEl = $("go"), msgEl = $("msg"), gridEl = $("grid"), emptyEl = $("empty");
-let savedPass = "";
+let savedPass = "", uploading = false;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 function say(t, bad){ msgEl.textContent = t; msgEl.className = "msg " + (bad ? "err" : "ok"); }
-function refresh(){ goEl.disabled = !filesEl.files.length || !nameEl.value.trim(); }
+function refresh(){ goEl.disabled = uploading || !filesEl.files.length || !nameEl.value.trim(); }
 nameEl.addEventListener("input", refresh);
 filesEl.addEventListener("change", refresh);
 
@@ -91,15 +92,16 @@ function shrink(file){
     const url = URL.createObjectURL(file), img = new Image();
     img.onload = () => {
       let max = 1000, q = 0.75, out = "";
+      const c = document.createElement("canvas");
       for (let i = 0; i < 6; i++) {
         const s = Math.min(1, max / Math.max(img.width, img.height));
-        const c = document.createElement("canvas");
         c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
         c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
         out = c.toDataURL("image/jpeg", q);
         if (out.length < 1500000) break;
         max *= 0.8; q -= 0.08;
       }
+      c.width = 0; c.height = 0;
       URL.revokeObjectURL(url); res(out);
     };
     img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("bad image")); };
@@ -107,24 +109,45 @@ function shrink(file){
   });
 }
 
+async function sendOne(name, dataUrl){
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await fetch("/api/upload", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ name, img: dataUrl })
+      });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) return { ok: true };
+      if (r.status === 403 || r.status === 413) return { ok: false, error: j.error };
+    } catch {}
+    await sleep(500);
+  }
+  return { ok: false, error: "Network error on one of the photos." };
+}
+
 goEl.addEventListener("click", async () => {
   const files = [...filesEl.files];
-  goEl.disabled = true; let done = 0;
+  uploading = true; refresh(); let done = 0;
   try {
     for (const f of files) {
       say("Uploading... " + (done + 1) + "/" + files.length);
-      const r = await fetch("/api/upload", { method: "POST", headers: {"Content-Type":"application/json"},
-        body: JSON.stringify({ name: nameEl.value, img: await shrink(f) }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) { say(j.error || "Upload failed.", true); refresh(); load(); return; }
+      const shrunk = await shrink(f);
+      const res = await sendOne(nameEl.value, shrunk);
+      if (!res.ok) {
+        say((res.error || "Upload failed.") + " (" + done + "/" + files.length + " uploaded)", true);
+        uploading = false; refresh(); load(); return;
+      }
       done++;
+      await sleep(150);
     }
     filesEl.value = ""; say("Done! " + done + " picture(s) uploaded.");
-  } catch (e) { say("Upload failed. Please try again.", true); }
-  refresh(); load();
+  } catch (e) { say("Could not read image (" + done + "/" + files.length + " uploaded).", true); }
+  uploading = false; refresh(); load();
 });
 
 async function load(){
+  if (uploading) return;
   try {
     const list = await (await fetch("/api/photos")).json();
     gridEl.textContent = ""; emptyEl.hidden = list.length > 0;
