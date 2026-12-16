@@ -14,6 +14,7 @@ box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:en
 html{scroll-padding-top:env(safe-area-inset-top,0px)}
 body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.5}
 main{max-width:960px;margin:0 auto;padding:20px 16px 48px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px}
 h1{font-size:1.6rem;margin:0 0 4px}
 .sub{color:var(--muted);margin:0 0 20px}
 .box{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;display:grid;gap:12px}
@@ -22,6 +23,7 @@ input[type=text]{width:100%;padding:10px 12px;border:1px solid var(--border);bor
 input[type=file]{width:100%;font-size:.95rem;color:var(--text)}
 button{padding:11px 16px;border:0;border-radius:10px;background:var(--accent);color:#fff;font-weight:600;font-size:1rem;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
+.reset-btn{padding:6px 12px;font-size:.8rem;background:var(--err)}
 .msg{min-height:1.3em;font-size:.9rem}
 .err{color:var(--err)}.ok{color:var(--muted)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-top:24px}
@@ -35,7 +37,10 @@ button:disabled{opacity:.5;cursor:default}
 </head>
 <body>
 <main>
-  <h1>📸 Photo Wall</h1>
+  <div class="top">
+    <h1>📸 Photo Wall</h1>
+    <button id="resetAll" class="reset-btn">Reset All</button>
+  </div>
   <p class="sub">Add a picture. You need a valid name to upload.</p>
   <div class="box">
     <div>
@@ -55,10 +60,31 @@ button:disabled{opacity:.5;cursor:default}
 <script>
 const $ = id => document.getElementById(id);
 const nameEl = $("name"), filesEl = $("files"), goEl = $("go"), msgEl = $("msg"), gridEl = $("grid"), emptyEl = $("empty");
+let savedPass = "";
 function say(t, bad){ msgEl.textContent = t; msgEl.className = "msg " + (bad ? "err" : "ok"); }
 function refresh(){ goEl.disabled = !filesEl.files.length || !nameEl.value.trim(); }
 nameEl.addEventListener("input", refresh);
 filesEl.addEventListener("change", refresh);
+
+function getPass(){
+  if (savedPass) return savedPass;
+  const p = prompt("Enter admin password:");
+  if (p) savedPass = p;
+  return p;
+}
+
+async function adminAction(endpoint, payload){
+  const pass = getPass();
+  if (!pass) return;
+  const r = await fetch(endpoint, { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ ...payload, pass }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { savedPass = ""; alert(j.error || "Action failed."); return; }
+  load();
+}
+
+$("resetAll").addEventListener("click", () => {
+  if (confirm("Delete ALL pictures from the wall?")) adminAction("/api/reset", {});
+});
 
 function shrink(file){
   return new Promise((res, rej) => {
@@ -106,7 +132,10 @@ async function load(){
       const box = document.createElement("div"); box.className = "item";
       const im = document.createElement("img"); im.src = "/uploads/" + encodeURIComponent(p.file); im.loading = "lazy"; im.alt = "Photo by " + p.name;
       const cap = document.createElement("div"); cap.className = "cap";
-      const b = document.createElement("b"); b.textContent = p.name; cap.appendChild(b);
+      const b = document.createElement("b"); b.textContent = p.name;
+      const del = document.createElement("button"); del.textContent = "Delete";
+      del.onclick = () => adminAction("/api/delete", { id: p.id });
+      cap.append(b, del);
       box.append(im, cap); gridEl.appendChild(box);
     });
   } catch (e) { say("Could not load pictures.", true); }

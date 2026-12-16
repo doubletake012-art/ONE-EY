@@ -8,6 +8,7 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const UPLOADS = path.join(DATA_DIR, "uploads");
 const DB_FILE = path.join(DATA_DIR, "photos.json");
 const VALID = ["majella","jella","james","jaylord","aaron","aron","monteza","ashley","mae","eduard","janry","menard"];
+const ADMIN_PASS = process.env.ADMIN_PASS || "pitaya";
 const MAX_BODY = 3 * 1024 * 1024; // 3 MB per upload
 
 fs.mkdirSync(UPLOADS, { recursive: true });
@@ -45,6 +46,31 @@ http.createServer((req, res) => {
       const file = crypto.randomBytes(8).toString("hex") + ".jpg";
       fs.writeFileSync(path.join(UPLOADS, file), Buffer.from(m[1], "base64"));
       photos.push({ id: file, name, file, createdAt: Date.now() });
+      save();
+      send(res, 200, { ok: true });
+    });
+    return;
+  }
+
+  if (req.method === "POST" && (url.pathname === "/api/delete" || url.pathname === "/api/reset")) {
+    const chunks = [];
+    req.on("data", c => chunks.push(c));
+    req.on("end", () => {
+      let b;
+      try { b = JSON.parse(Buffer.concat(chunks).toString()); } catch { return send(res, 400, { error: "Bad request" }); }
+      if (b.pass !== ADMIN_PASS) return send(res, 403, { error: "Wrong admin password." });
+
+      if (url.pathname === "/api/reset") {
+        photos.forEach(p => { try { fs.unlinkSync(path.join(UPLOADS, path.basename(p.file))); } catch {} });
+        photos = [];
+        save();
+        return send(res, 200, { ok: true });
+      }
+
+      const idx = photos.findIndex(p => p.id === b.id);
+      if (idx === -1) return send(res, 404, { error: "Photo not found." });
+      const [removed] = photos.splice(idx, 1);
+      try { fs.unlinkSync(path.join(UPLOADS, path.basename(removed.file))); } catch {}
       save();
       send(res, 200, { ok: true });
     });
